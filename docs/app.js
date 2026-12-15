@@ -7,9 +7,9 @@ const CATS = {
   trinkgeld: ['💝', 'Trinkgeld'], geschenk: ['🎁', 'Geschenk'], troedel: ['🕰️', 'Flohmarkt'], sonstiges: ['✨', 'Sonstiges'],
   vergessen: ['🤷', 'Vergessen'],
 };
-const SOURCES = { automat: ['🏧', 'Automat'], bekommen: ['🤝', 'Bekommen'], geschenkt: ['🎁', 'Geschenkt'], gefunden: ['🍀', 'Gefunden'], anfang: ['👛', 'Startbestand'] };
+const SOURCES = { automat: ['🏧', 'Automat'], auffuellen: ['💰', 'Auffüllen'], bekommen: ['🤝', 'Bekommen'], geschenkt: ['🎁', 'Geschenkt'], gefunden: ['🍀', 'Gefunden'], anfang: ['👛', 'Startbestand'] };
 const PICK_CATS = Object.keys(CATS).filter((k) => k !== 'vergessen');
-const PICK_SOURCES = ['automat', 'bekommen', 'geschenkt', 'gefunden'];
+const PICK_SOURCES = ['automat', 'auffuellen', 'bekommen', 'geschenkt', 'gefunden'];
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -229,7 +229,7 @@ toastEl.addEventListener('click', (e) => { const b = e.target.closest('[data-und
 
 /* ---------- Eingabeblätter ---------- */
 const bar = (title, back) => `<div class="bar"><button class="round" data-act="${back || 'close'}" aria-label="${back ? 'Zurück' : 'Schließen'}">${back ? ICON.left : ICON.x}</button><h2 id="sheet-title" tabindex="-1">${title}</h2><span></span></div>`;
-const chips = (keys, map, sel) => `<div class="chips">${keys.map((k) => `<button data-act="cat" data-v="${k}" aria-pressed="${sel === k}"><span>${map[k][0]}</span>${map[k][1]}</button>`).join('')}</div>`;
+const chips = (keys, map, sel) => `<div class="chips ${map === SOURCES ? 'five' : ''}">${keys.map((k) => `<button data-act="cat" data-v="${k}" aria-pressed="${sel === k}"><span>${map[k][0]}</span>${map[k][1]}</button>`).join('')}</div>`;
 const fields = (s) => `<label class="field">Notiz<input type="text" data-in="note" value="${esc(s.note)}" maxlength="80" placeholder="z. B. Brötchen und Kuchen" autocomplete="off" enterkeyhint="done"></label>
   <label class="field">Wann<input type="datetime-local" data-in="date" value="${s.date}"></label>`;
 const row = (p) => `<div class="minis">${spread(p, ALL).map((d) => `<span class="money mini ${d >= 500 ? 'note' : 'coin'}">${moneySVG(d)}</span>`).join('') || '<em>nichts</em>'}</div>`;
@@ -301,7 +301,8 @@ function draw() {
 }
 function open(s) { ui.s = s; sheet.dataset.view = ''; draw(); }
 function close() { if (sheet.open) sheet.close(); }
-sheet.addEventListener('close', () => { ui.s = null; document.body.append(toastEl); });
+// Das Ereignis kommt verzögert: Ist schon das nächste Blatt offen, gehört ui.s diesem.
+sheet.addEventListener('close', () => { if (sheet.open) return; ui.s = null; document.body.append(toastEl); });
 sheet.addEventListener('click', (e) => { if (e.target === sheet) close(); });
 
 const okDate = (v) => (DATE.test(v) ? v : now());
