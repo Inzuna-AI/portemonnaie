@@ -23,7 +23,7 @@ test('startet ohne Netz und übernimmt neue Fassungen', async () => {
   await fire('install'); await fire('activate');
   assert.ok(!stores['portemonnaie-alt']);
   online = false;
-  for (const f of ['style.css', 'app.js', 'money.js', 'art.js', 'bon.js']) assert.equal((await get(f)).body, f + '1');
+  for (const f of ['style.css', 'app.js', 'money.js', 'art.js', 'bon.js', 'png.js']) assert.equal((await get(f)).body, f + '1');
   assert.equal((await get('./', 'navigate')).body, 'index.html1');
   online = true; version = '2'; await get('app.js');
   assert.equal((await get('app.js')).body, 'app.js2');

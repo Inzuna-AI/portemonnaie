@@ -325,7 +325,7 @@ const VIEWS = {
   },
   image(s) {
     return `${bar('Kassenbon als Bild')}<div class="body"><img class="bonimg" src="${s.url}" alt="Kassenbon ${rangeName()}"></div>
-      <p class="sub">Im nächsten Menü kannst du das Bild sichern oder verschicken.</p>
+      <p class="sub">Im nächsten Menü kannst du das Bild sichern oder verschicken. Zum Lesen einfach reinzoomen.</p>
       <button class="primary" data-act="shareimage">Sichern oder teilen</button>`;
   },
   settings(s) {
@@ -394,11 +394,14 @@ const ACT = {
   month(v) { const [y, m] = ui.month.split('-').map(Number); const [first, last] = monthLimits(), next = local(new Date(y, m - 1 + +v, 15, 12)).slice(0, 7);
     setMonth(next < first ? first : next > last ? last : next); render(); },
   whole() { setMonth(ui.from.slice(0, 7)); render(); },
-  async image() {
+  async image(_, el) {
+    el.disabled = true; el.lastChild.textContent = 'Moment …';
     const r = report();
     r.days = r.days.map((d) => ({ ...d, name: fullDay(d.day, true) }));
     r.made = `Erstellt am ${fmt(now(), { dateStyle: 'medium' })}`;
-    const name = `kassenbon-${ui.from}-bis-${ui.to}.png`, blob = await new Promise((ok) => drawBon(r).toBlob(ok, 'image/png'));
+    const name = `kassenbon-${ui.from}-bis-${ui.to}.png`;
+    const blob = await new Promise((ok) => setTimeout(ok, 30)).then(() => drawBon(r)).catch(() => null);
+    if ($('#bon')) $('#bon').innerHTML = bonView();
     if (!blob) return toast('Das Bild konnte nicht erstellt werden. Versuche einen kürzeren Zeitraum.');
     open({ view: 'image', file: new File([blob], name, { type: 'image/png' }), url: URL.createObjectURL(blob) });
   },
