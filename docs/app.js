@@ -3,9 +3,10 @@ import { moneySVG, MM } from './art.js';
 import { drawBon } from './bon.js';
 
 const CATS = {
+  apotheke: ['💊', 'Apotheke'], eigene: ['✏️', 'Eigene'], trinkgeld: ['💝', 'Trinkgeld'],
   baecker: ['🥐', 'Bäcker'], markt: ['🥕', 'Markt'], einkauf: ['🛒', 'Einkauf'], cafe: ['☕️', 'Café'],
   essen: ['🍝', 'Essen'], eis: ['🍦', 'Eis'], kneipe: ['🍺', 'Kneipe'], parken: ['🚗', 'Parken'],
-  trinkgeld: ['💝', 'Trinkgeld'], geschenk: ['🎁', 'Geschenk'], troedel: ['🕰️', 'Flohmarkt'], sonstiges: ['✨', 'Sonstiges'],
+  geschenk: ['🎁', 'Geschenk'], troedel: ['🕰️', 'Flohmarkt'], sonstiges: ['✨', 'Sonstiges'],
   vergessen: ['🤷', 'Vergessen'],
 };
 const SOURCES = { automat: ['🏧', 'Automat'], auffuellen: ['💰', 'Auffüllen'], bekommen: ['🤝', 'Bekommen'], geschenkt: ['🎁', 'Geschenkt'], gefunden: ['🍀', 'Gefunden'], anfang: ['👛', 'Startbestand'] };
@@ -132,12 +133,17 @@ function monthLimits() {
 // Grundlage für Ansicht und Bild
 function report() {
   const list = state.tx.filter((t) => t.date.slice(0, 10) >= ui.from && t.date.slice(0, 10) <= ui.to).reverse().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-  const out = list.filter((t) => t.type === 'out'), per = {}, days = {};
-  for (const t of out) { const k = CATS[t.cat] ? t.cat : 'sonstiges'; per[k] = (per[k] || 0) + t.amount; }
+  const out = list.filter((t) => t.type === 'out'), per = new Map(), days = {};
+  for (const t of out) {
+    // Eigene Auswahlen mit gleicher Notiz zählen zusammen wie eine Kategorie.
+    const c = CATS[t.cat] || CATS.sonstiges, own = t.cat === 'eigene' && t.note, k = own ? 'eigene:' + own.toLowerCase() : c[1];
+    if (!per.has(k)) per.set(k, { emoji: c[0], name: own || c[1], amount: 0 });
+    per.get(k).amount += t.amount;
+  }
   for (const t of list) (days[t.date.slice(0, 10)] ||= []).push(t);
   return {
     range: rangeName(), sum: sumTx(out),
-    cats: Object.entries(per).sort((a, b) => b[1] - a[1]).map(([k, amount]) => ({ emoji: CATS[k][0], name: CATS[k][1], amount })),
+    cats: [...per.values()].sort((a, b) => b.amount - a.amount),
     days: Object.entries(days).map(([day, txs]) => ({ day, entries: txs.map((t) => {
       const [emoji, n] = meta(t);
       return { id: t.id, emoji, what: t.note || n, small: `${t.note ? n + ', ' : ''}${t.date.slice(11)} Uhr`, sign: t.type === 'in' ? '+' : t.type === 'out' ? '−' : '', amount: t.amount };
@@ -148,7 +154,7 @@ function bonView() {
   const r = report(), line = (l, v, cls = '') => `<div class="line ${cls}"><span>${l}</span><i></i><span>${plain(v)}</span></div>`;
   return `<div class="pair"><button data-act="whole" ${wholeMonth() ? 'disabled' : ''}>${ICON.cal}Ganzer Monat</button><button data-act="image" ${r.days.length ? '' : 'disabled'}>${ICON.img}Als Bild</button></div>
     <article class="receipt"><h2>Bar bezahlt</h2><p class="span">${r.range}</p>
-      ${r.cats.map((c) => line(`${c.emoji} ${c.name}`, c.amount)).join('')}
+      ${r.cats.map((c) => line(`${c.emoji} ${esc(c.name)}`, c.amount)).join('')}
       ${line('Summe EUR', r.sum, 'sum')}
       ${r.days.map((d) => `<h3>${dayName(d.day)}</h3>${d.entries.map((e) => `<button class="entry" data-act="open" data-v="${esc(e.id)}"><span class="em">${e.emoji}</span><span class="what">${esc(e.what)}<small>${e.small}</small></span><span class="amt ${e.sign === '+' ? 'in' : ''}">${e.sign}${plain(e.amount)}</span></button>`).join('')}`).join('') || '<p class="none">In diesem Zeitraum ist noch nichts gebucht.</p>'}
     </article>`;
@@ -275,7 +281,10 @@ toastEl.addEventListener('click', (e) => { const b = e.target.closest('[data-und
 /* ---------- Eingabeblätter ---------- */
 const bar = (title, back) => `<div class="bar"><button class="round" data-act="${back || 'close'}" aria-label="${back ? 'Zurück' : 'Schließen'}">${back ? ICON.left : ICON.x}</button><h2 id="sheet-title" tabindex="-1">${title}</h2><span></span></div>`;
 const chips = (keys, map, sel) => `<div class="chips ${map === SOURCES ? 'five' : ''}">${keys.map((k) => `<button data-act="cat" data-v="${k}" aria-pressed="${sel === k}"><span>${map[k][0]}</span>${map[k][1]}</button>`).join('')}</div>`;
-const fields = (s) => `<label class="field">Notiz<input type="text" data-in="note" value="${esc(s.note)}" maxlength="80" placeholder="z. B. Brötchen und Kuchen" autocomplete="off" enterkeyhint="done"></label>
+const noteField = (s, own) => `<label class="field">${own ? 'Was genau?' : 'Notiz'}<input type="text" data-in="note" value="${esc(s.note)}" maxlength="80" placeholder="${own ? 'z. B. Friseur' : 'z. B. Brötchen und Kuchen'}" autocomplete="off" enterkeyhint="done"></label>`;
+// Bei „Eigene“ steht das Notizfeld direkt unter der Auswahl, sonst unten beim Datum.
+const catChoice = (s) => chips(PICK_CATS, CATS, s.cat) + (s.cat === 'eigene' ? noteField(s, true) : '');
+const fields = (s) => `${s.cat === 'eigene' ? '' : noteField(s)}
   <label class="field">Wann<input type="datetime-local" data-in="date" value="${s.date}"></label>`;
 const row = (p) => `<div class="minis">${spread(p, ALL).map((d) => `<span class="money mini ${d >= 500 ? 'note' : 'coin'}">${moneySVG(d)}</span>`).join('') || '<em>nichts</em>'}</div>`;
 
@@ -293,7 +302,7 @@ const VIEWS = {
   details(s) {
     const back = sum(s.given) - s.price;
     return `${bar(`${euro(s.price)} ausgegeben`, 'toamount')}<div class="body">
-      <h3>Wofür?</h3>${chips(PICK_CATS, CATS, s.cat)}
+      <h3>Wofür?</h3>${catChoice(s)}
       <div class="swap"><div class="row"><h3>Du gibst ${euro(sum(s.given))}</h3><button class="link" data-act="editgiven">Ändern</button></div>${row(s.given)}</div>
       ${back ? `<div class="swap"><div class="row"><h3>Du bekommst ${euro(back)} zurück</h3><button class="link" data-act="editchange">Ändern</button></div>${row(s.change)}</div>` : ''}
       ${fields(s)}</div><button class="primary" data-act="pay">Bezahlen</button>`;
@@ -317,7 +326,7 @@ const VIEWS = {
     const gone = {}, came = {};
     for (const d of ALL) { const k = t.delta[d] || 0; if (k < 0) gone[d] = -k; if (k > 0) came[d] = k; }
     return `${bar(`${e} ${euro(t.amount)}`)}<div class="body"><p class="sub left">${n}</p>
-      ${t.type === 'out' ? chips(PICK_CATS, CATS, s.cat) : ''}
+      ${t.type === 'out' ? catChoice(s) : ''}
       ${isEmpty(gone) ? '' : `<div class="swap"><h3>Raus: ${euro(sum(gone))}</h3>${row(gone)}</div>`}
       ${isEmpty(came) ? '' : `<div class="swap"><h3>Rein: ${euro(sum(came))}</h3>${row(came)}</div>`}
       ${fields(s)}<button class="danger" data-act="${s.sure ? 'reallydelete' : 'delete'}">${s.sure ? 'Wirklich löschen?' : 'Buchung löschen'}</button></div>
@@ -436,7 +445,7 @@ const ACT = {
   },
   toamount() { ui.s.view = 'amount'; draw(); },
   todetails() { ui.s.view = 'details'; draw(); },
-  cat(v) { ui.s.cat = v; draw(); },
+  cat(v) { ui.s.cat = v; draw(); if (v === 'eigene') sheet.querySelector('[data-in=note]').focus(); },
   editgiven() {
     const s = ui.s;
     s.pick = { title: 'Womit bezahlst du?', text: `Es kostet ${euro(s.price)}.`, button: 'Übernehmen', back: 'todetails', pile: { ...s.given }, max: state.wallet,
@@ -458,7 +467,7 @@ const ACT = {
     const s = ui.s, delta = sub(s.change, s.given);
     if (hasNegative(add(state.wallet, delta)) || sum(delta) !== -s.price) return toast('Das passt nicht zusammen. Bitte prüfe die Scheine und Münzen.');
     book({ type: 'out', amount: s.price, cat: s.cat, note: s.note.trim(), date: okDate(s.date), delta });
-    finish(); toast(`${euro(s.price)} für ${CATS[s.cat][1]} notiert.`, state.tx.at(-1).id);
+    finish(); toast(`${euro(s.price)} für ${(s.cat === 'eigene' && s.note.trim()) || CATS[s.cat][1]} notiert.`, state.tx.at(-1).id);
   },
   open(v) { const t = state.tx.find((x) => x.id === v); open({ view: 'entry', id: v, cat: t.cat, note: t.note, date: t.date }); },
   saveentry() { const s = ui.s, t = state.tx.find((x) => x.id === s.id); Object.assign(t, { cat: s.cat, note: s.note.trim(), date: DATE.test(s.date) ? s.date : t.date }); save(); close(); render(); },

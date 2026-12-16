@@ -40,9 +40,11 @@ export async function drawBon(r) {
   text('Bar bezahlt', W / 2, font(21, 700), INK, 'center'); y += 24;
   text(r.range, W / 2, font(14), GREY, 'center'); y += 38;
   for (const c of r.cats) {
-    const f = font(15), amount = plain(c.amount);
-    text(c.emoji, X0, f); text(c.name, X0 + 28, f); text(amount, X1, f, INK, 'right');
-    rule(X0 + 34 + width(f)(c.name), X1 - 7 - width(f)(amount), [2, 2], 1.5);
+    const f = font(15), amount = plain(c.amount), room = X1 - X0 - 60 - width(f)(amount);
+    let name = c.name;
+    if (width(f)(name) > room) { const z = [...name]; while (z.length && width(f)(z.join('') + '…') > room) z.pop(); name = z.join('').trimEnd() + '…'; }
+    text(c.emoji, X0, f); text(name, X0 + 28, f); text(amount, X1, f, INK, 'right');
+    rule(X0 + 34 + width(f)(name), X1 - 7 - width(f)(amount), [2, 2], 1.5);
     y += 27;
   }
   y -= 8; rule(X0, X1, [5, 3], 2, '#808085'); y += 28;
