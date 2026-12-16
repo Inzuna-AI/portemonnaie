@@ -1,5 +1,6 @@
 import { NOTES, COINS, ALL, sum, add, sub, split, isEmpty, hasNegative, suggestPayment, parseAmount, plain, euro, undoDelta } from './money.js';
 import { moneySVG, MM } from './art.js';
+import { drawBon } from './bon.js';
 
 const CATS = {
   baecker: ['🥐', 'Bäcker'], markt: ['🥕', 'Markt'], einkauf: ['🛒', 'Einkauf'], cafe: ['☕️', 'Café'],
@@ -58,15 +59,16 @@ function save() {
 const local = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
 const now = () => local(new Date());
 const fmt = (iso, o) => new Intl.DateTimeFormat('de-DE', o).format(new Date(iso));
+const fullDay = (day, year) => fmt(day + 'T12:00', { weekday: 'short', day: 'numeric', month: 'short', ...(year && { year: 'numeric' }) });
 function dayName(day) {
   const y = new Date(); y.setDate(y.getDate() - 1);
   if (day === now().slice(0, 10)) return 'Heute';
   if (day === local(y).slice(0, 10)) return 'Gestern';
-  return fmt(day + 'T12:00', { weekday: 'short', day: 'numeric', month: 'short' });
+  return fullDay(day, day.slice(0, 4) !== now().slice(0, 4));
 }
 
 /* ---------- Oberfläche ---------- */
-const ui = { tab: 'wallet', table: {}, month: now().slice(0, 7), s: null };
+const ui = { tab: 'wallet', table: {}, month: '', from: '', to: '', s: null };
 const spread = (p, list) => list.flatMap((d) => Array(p[d] || 0).fill(d));
 const label = (d) => (d >= 500 ? `${d / 100}-Euro-Schein` : d >= 100 ? `${d / 100}-Euro-Münze` : `${d}-Cent-Münze`);
 const coinSize = (d) => Math.round(14 + MM[d] * 1.7);
@@ -113,28 +115,69 @@ function homeView() {
 
 const meta = (t) => (t.type === 'swap' ? ['🔄', 'Geld gewechselt'] : (t.type === 'out' ? CATS : SOURCES)[t.cat] || (t.type === 'out' ? CATS.sonstiges : ['💶', 'Reingelegt']));
 
-function historyView() {
-  const cur = now().slice(0, 7), months = state.tx.map((t) => t.date.slice(0, 7));
-  const first = [cur, ...months].sort()[0], last = [cur, ...months].sort().at(-1);
-  if (ui.month < first) ui.month = first;
-  if (ui.month > last) ui.month = last;
-  const list = state.tx.filter((t) => t.date.startsWith(ui.month)).reverse().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+// Zeitraum des Kassenbons: ein ganzer Monat oder frei gewählt
+const lastDay = (m) => `${m}-${String(new Date(+m.slice(0, 4), +m.slice(5), 0).getDate()).padStart(2, '0')}`;
+function setMonth(m) { ui.month = m; ui.from = m + '-01'; ui.to = lastDay(m); }
+const wholeMonth = () => ui.from.slice(0, 7) === ui.to.slice(0, 7) && ui.from.endsWith('-01') && ui.to === lastDay(ui.to.slice(0, 7));
+function rangeName() {
+  if (wholeMonth()) return fmt(ui.from + 'T12:00', { month: 'long', year: 'numeric' });
+  const long = { day: 'numeric', month: 'short', year: 'numeric' }, sameYear = ui.from.slice(0, 4) === ui.to.slice(0, 4);
+  const end = fmt(ui.to + 'T12:00', long);
+  return ui.from === ui.to ? end : `${fmt(ui.from + 'T12:00', sameYear ? { day: 'numeric', month: 'short' } : long)} – ${end}`;
+}
+function monthLimits() {
+  const all = [now().slice(0, 7), ...state.tx.map((t) => t.date.slice(0, 7))].sort();
+  return [all[0], all.at(-1)];
+}
+// Grundlage für Ansicht und Bild
+function report() {
+  const list = state.tx.filter((t) => t.date.slice(0, 10) >= ui.from && t.date.slice(0, 10) <= ui.to).reverse().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   const out = list.filter((t) => t.type === 'out'), per = {}, days = {};
-  for (const t of out) per[t.cat] = (per[t.cat] || 0) + t.amount;
+  for (const t of out) { const k = CATS[t.cat] ? t.cat : 'sonstiges'; per[k] = (per[k] || 0) + t.amount; }
   for (const t of list) (days[t.date.slice(0, 10)] ||= []).push(t);
-  const line = (l, r, cls = '') => `<div class="line ${cls}"><span>${l}</span><i></i><span>${r}</span></div>`;
-  return `<header class="months"><button class="round" data-act="month" data-v="-1" ${ui.month <= first ? 'disabled' : ''} aria-label="Voriger Monat">${ICON.left}</button>
-      <h1>${fmt(ui.month + '-15T12:00', { month: 'long', year: 'numeric' })}</h1>
-      <button class="round" data-act="month" data-v="1" ${ui.month >= last ? 'disabled' : ''} aria-label="Nächster Monat">${ICON.right}</button></header>
-    <article class="receipt"><h2>Bar bezahlt</h2>
-      ${Object.entries(per).sort((a, b) => b[1] - a[1]).map(([k, v]) => line(`${(CATS[k] || CATS.sonstiges).join(' ')}`, plain(v))).join('')}
-      ${line('Summe EUR', plain(sumTx(out)), 'sum')}
-      ${Object.entries(days).map(([day, txs]) => `<h3>${dayName(day)}</h3>${txs.map((t) => {
-        const [e, n] = meta(t);
-        return `<button class="entry" data-act="open" data-v="${esc(t.id)}"><span class="em">${e}</span><span class="what">${esc(t.note || n)}<small>${t.note ? n + ', ' : ''}${t.date.slice(11)} Uhr</small></span><span class="amt ${t.type}">${t.type === 'in' ? '+' : t.type === 'out' ? '−' : ''}${plain(t.amount)}</span></button>`;
-      }).join('')}`).join('') || '<p class="none">In diesem Monat ist noch nichts gebucht.</p>'}
+  return {
+    range: rangeName(), sum: sumTx(out),
+    cats: Object.entries(per).sort((a, b) => b[1] - a[1]).map(([k, amount]) => ({ emoji: CATS[k][0], name: CATS[k][1], amount })),
+    days: Object.entries(days).map(([day, txs]) => ({ day, entries: txs.map((t) => {
+      const [emoji, n] = meta(t);
+      return { id: t.id, emoji, what: t.note || n, small: `${t.note ? n + ', ' : ''}${t.date.slice(11)} Uhr`, sign: t.type === 'in' ? '+' : t.type === 'out' ? '−' : '', amount: t.amount };
+    }) })),
+  };
+}
+function bonView() {
+  const r = report(), line = (l, v, cls = '') => `<div class="line ${cls}"><span>${l}</span><i></i><span>${plain(v)}</span></div>`;
+  return `<div class="pair"><button data-act="whole" ${wholeMonth() ? 'disabled' : ''}>${ICON.cal}Ganzer Monat</button><button data-act="image" ${r.days.length ? '' : 'disabled'}>${ICON.img}Als Bild</button></div>
+    <article class="receipt"><h2>Bar bezahlt</h2><p class="span">${r.range}</p>
+      ${r.cats.map((c) => line(`${c.emoji} ${c.name}`, c.amount)).join('')}
+      ${line('Summe EUR', r.sum, 'sum')}
+      ${r.days.map((d) => `<h3>${dayName(d.day)}</h3>${d.entries.map((e) => `<button class="entry" data-act="open" data-v="${esc(e.id)}"><span class="em">${e.emoji}</span><span class="what">${esc(e.what)}<small>${e.small}</small></span><span class="amt ${e.sign === '+' ? 'in' : ''}">${e.sign}${plain(e.amount)}</span></button>`).join('')}`).join('') || '<p class="none">In diesem Zeitraum ist noch nichts gebucht.</p>'}
     </article>`;
 }
+function historyView() {
+  const [first, last] = monthLimits();
+  const date = (k, n) => `<label>${n}<input type="date" data-range="${k}" value="${ui[k]}"></label>`;
+  return `<header class="months"><button class="round" data-act="month" data-v="-1" ${ui.month <= first ? 'disabled' : ''} aria-label="Voriger Monat">${ICON.left}</button>
+      <h1>${rangeName()}</h1>
+      <button class="round" data-act="month" data-v="1" ${ui.month >= last ? 'disabled' : ''} aria-label="Nächster Monat">${ICON.right}</button></header>
+    <div class="range">${date('from', 'Von')}${date('to', 'Bis')}</div><div id="bon">${bonView()}</div>`;
+}
+app.addEventListener('change', (e) => {
+  const k = e.target.dataset.range;
+  if (!k) return;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) setMonth(ui.month);
+  else {
+    ui[k] = e.target.value;
+    if (ui.from > ui.to) ui[k === 'from' ? 'to' : 'from'] = ui[k];
+    ui.month = ui.from.slice(0, 7);
+  }
+  // Die Datumsfelder bleiben stehen, sonst schließt sich auf dem iPhone der Kalender.
+  const [first, last] = monthLimits();
+  for (const i of app.querySelectorAll('[data-range]')) if (i.value !== ui[i.dataset.range]) i.value = ui[i.dataset.range];
+  $('.months h1').textContent = rangeName();
+  $('[data-act=month][data-v="-1"]').disabled = ui.month <= first;
+  $('[data-act=month][data-v="1"]').disabled = ui.month >= last;
+  $('#bon').innerHTML = bonView();
+});
 const sumTx = (l) => l.reduce((s, t) => s + t.amount, 0);
 
 const svg = (p) => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
@@ -144,6 +187,8 @@ const ICON = {
   check: svg('<path d="M5 4h14v17l-3.5-2-3.5 2-3.5-2L5 21zM9 9h6M9 13h6"/>'),
   left: svg('<path d="m15 5-7 7 7 7"/>'), right: svg('<path d="m9 5 7 7-7 7"/>'), x: svg('<path d="M6 6l12 12M18 6 6 18"/>'),
   back: svg('<path d="M21 6H9l-6 6 6 6h12zM12 9.5l5 5M17 9.5l-5 5"/>'),
+  cal: svg('<rect x="4" y="5" width="16" height="16" rx="3"/><path d="M4 10h16M8 3v4M16 3v4"/>'),
+  img: svg('<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m4 18 5-5 3 3 4-5 5 6"/>'),
   purse: svg('<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M15 15h2M6 6l9-3 1 3"/>'),
   list: svg('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>'),
 };
@@ -278,6 +323,11 @@ const VIEWS = {
       ${fields(s)}<button class="danger" data-act="${s.sure ? 'reallydelete' : 'delete'}">${s.sure ? 'Wirklich löschen?' : 'Buchung löschen'}</button></div>
       <button class="primary" data-act="saveentry">Sichern</button>`;
   },
+  image(s) {
+    return `${bar('Kassenbon als Bild')}<div class="body"><img class="bonimg" src="${s.url}" alt="Kassenbon ${rangeName()}"></div>
+      <p class="sub">Im nächsten Menü kannst du das Bild sichern oder verschicken.</p>
+      <button class="primary" data-act="shareimage">Sichern oder teilen</button>`;
+  },
   settings(s) {
     return `${bar('Backup')}<div class="body">
       <p>Deine Daten liegen nur auf diesem Gerät. Löschst du die App vom Home-Bildschirm, sind sie weg. Sichere sie deshalb ab und zu, zum Beispiel in iCloud Drive.</p>
@@ -302,7 +352,7 @@ function draw() {
 function open(s) { ui.s = s; sheet.dataset.view = ''; draw(); }
 function close() { if (sheet.open) sheet.close(); }
 // Das Ereignis kommt verzögert: Ist schon das nächste Blatt offen, gehört ui.s diesem.
-sheet.addEventListener('close', () => { if (sheet.open) return; ui.s = null; document.body.append(toastEl); });
+sheet.addEventListener('close', () => { if (sheet.open) return; if (ui.s?.url) URL.revokeObjectURL(ui.s.url); ui.s = null; document.body.append(toastEl); });
 sheet.addEventListener('click', (e) => { if (e.target === sheet) close(); });
 
 const okDate = (v) => (DATE.test(v) ? v : now());
@@ -321,22 +371,40 @@ const pickCheck = () => ({ title: 'Kassensturz', text: 'Zähle dein echtes Porte
   } });
 function finish() { ui.table = {}; close(); render(); if (!calm.matches) $('.wallet')?.classList.add('jiggle'); }
 
+// true, wenn die Datei ausgegeben wurde, false bei Abbruch
+async function shareFile(file) {
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e.name === 'AbortError') return false; throw e; }
+  }
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4);
+  return true;
+}
 async function exportBackup() {
   const savedAt = Date.now(), name = `portemonnaie-${now().slice(0, 10)}.json`;
   const file = new File([JSON.stringify({ ...state, savedAt }, null, 1)], name, { type: 'application/json' });
   try {
-    if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] });
-    else {
-      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: name });
-      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4);
-    }
+    if (!await shareFile(file)) return;
     state.savedAt = savedAt; save(); if (ui.s?.view === 'settings') draw(); toast('Backup erstellt.');
-  } catch (e) { if (e.name !== 'AbortError') toast('Das Backup konnte nicht erstellt werden.'); }
+  } catch { toast('Das Backup konnte nicht erstellt werden.'); }
 }
 
 const ACT = {
-  tab(v) { ui.tab = v; if (v === 'history') ui.month = now().slice(0, 7); render(); scrollTo(0, 0); },
-  month(v) { const [y, m] = ui.month.split('-').map(Number); ui.month = local(new Date(y, m - 1 + +v, 15, 12)).slice(0, 7); render(); },
+  tab(v) { ui.tab = v; if (v === 'history') setMonth(now().slice(0, 7)); render(); scrollTo(0, 0); },
+  month(v) { const [y, m] = ui.month.split('-').map(Number); const [first, last] = monthLimits(), next = local(new Date(y, m - 1 + +v, 15, 12)).slice(0, 7);
+    setMonth(next < first ? first : next > last ? last : next); render(); },
+  whole() { setMonth(ui.from.slice(0, 7)); render(); },
+  async image() {
+    const r = report();
+    r.days = r.days.map((d) => ({ ...d, name: fullDay(d.day, true) }));
+    r.made = `Erstellt am ${fmt(now(), { dateStyle: 'medium' })}`;
+    const name = `kassenbon-${ui.from}-bis-${ui.to}.png`, blob = await new Promise((ok) => drawBon(r).toBlob(ok, 'image/png'));
+    if (!blob) return toast('Das Bild konnte nicht erstellt werden. Versuche einen kürzeren Zeitraum.');
+    open({ view: 'image', file: new File([blob], name, { type: 'image/png' }), url: URL.createObjectURL(blob) });
+  },
+  async shareimage() {
+    try { if (await shareFile(ui.s.file)) toast('Kassenbon ausgegeben.'); } catch { toast('Das Bild konnte nicht ausgegeben werden. Halte es gedrückt, um es zu sichern.'); }
+  },
   take(v, el) { if (state.started) take(+v, el.getBoundingClientRect()); },
   untake(v, el) { untake(+v, el.getBoundingClientRect()); },
   putback() { ui.table = {}; render(); },
