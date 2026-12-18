@@ -60,13 +60,7 @@ function save() {
 const local = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
 const now = () => local(new Date());
 const fmt = (iso, o) => new Intl.DateTimeFormat('de-DE', o).format(new Date(iso));
-const fullDay = (day, year) => fmt(day + 'T12:00', { weekday: 'short', day: 'numeric', month: 'short', ...(year && { year: 'numeric' }) });
-function dayName(day) {
-  const y = new Date(); y.setDate(y.getDate() - 1);
-  if (day === now().slice(0, 10)) return 'Heute';
-  if (day === local(y).slice(0, 10)) return 'Gestern';
-  return fullDay(day, day.slice(0, 4) !== now().slice(0, 4));
-}
+const fullDay = (day) => fmt(day + 'T12:00', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 
 /* ---------- Oberfläche ---------- */
 const ui = { tab: 'wallet', table: {}, month: '', from: '', to: '', s: null };
@@ -144,7 +138,7 @@ function report() {
   return {
     range: rangeName(), sum: sumTx(out),
     cats: [...per.values()].sort((a, b) => b.amount - a.amount),
-    days: Object.entries(days).map(([day, txs]) => ({ day, entries: txs.map((t) => {
+    days: Object.entries(days).map(([day, txs]) => ({ name: fullDay(day), entries: txs.map((t) => {
       const [emoji, n] = meta(t);
       return { id: t.id, emoji, what: t.note || n, small: `${t.note ? n + ', ' : ''}${t.date.slice(11)} Uhr`, sign: t.type === 'in' ? '+' : t.type === 'out' ? '−' : '', amount: t.amount };
     }) })),
@@ -156,7 +150,7 @@ function bonView() {
     <article class="receipt"><h2>Bar bezahlt</h2><p class="span">${r.range}</p>
       ${r.cats.map((c) => line(`${c.emoji} ${esc(c.name)}`, c.amount)).join('')}
       ${line('Summe EUR', r.sum, 'sum')}
-      ${r.days.map((d) => `<h3>${dayName(d.day)}</h3>${d.entries.map((e) => `<button class="entry" data-act="open" data-v="${esc(e.id)}"><span class="em">${e.emoji}</span><span class="what">${esc(e.what)}<small>${e.small}</small></span><span class="amt ${e.sign === '+' ? 'in' : ''}">${e.sign}${plain(e.amount)}</span></button>`).join('')}`).join('') || '<p class="none">In diesem Zeitraum ist noch nichts gebucht.</p>'}
+      ${r.days.map((d) => `<h3>${d.name}</h3>${d.entries.map((e) => `<button class="entry" data-act="open" data-v="${esc(e.id)}"><span class="em">${e.emoji}</span><span class="what">${esc(e.what)}<small>${e.small}</small></span><span class="amt ${e.sign === '+' ? 'in' : ''}">${e.sign}${plain(e.amount)}</span></button>`).join('')}`).join('') || '<p class="none">In diesem Zeitraum ist noch nichts gebucht.</p>'}
     </article>`;
 }
 function historyView() {
@@ -406,7 +400,6 @@ const ACT = {
   async image(_, el) {
     el.disabled = true; el.lastChild.textContent = 'Moment …';
     const r = report();
-    r.days = r.days.map((d) => ({ ...d, name: fullDay(d.day, true) }));
     r.made = `Erstellt am ${fmt(now(), { dateStyle: 'medium' })}`;
     const name = `kassenbon-${ui.from}-bis-${ui.to}.png`;
     const blob = await new Promise((ok) => setTimeout(ok, 30)).then(() => drawBon(r)).catch(() => null);
